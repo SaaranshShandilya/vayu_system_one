@@ -1,0 +1,381 @@
+{
+  "air_quality_start_year": 2017,
+  "air_quality_end_year": 2025,
+  "sources": [
+    {
+      "id": "oaq_cpcb",
+      "title": "CPCB air quality and meteorology via OAQ",
+      "provider": "OAQ – India's Open Air Quality Platform (oaq.notf.in); data from the Central Pollution Control Board (CPCB)",
+      "date_start": "2021-01-01",
+      "date_end": "rolling (refreshed from OAQ)",
+      "temporal_granularity": "Daily station observations (IST days)",
+      "geographic_granularity": "CPCB CAAQMS reference stations",
+      "records": null,
+      "fields": [
+        "PM2.5",
+        "PM10",
+        "NO2",
+        "NOx",
+        "NH3",
+        "SO2",
+        "CO",
+        "ozone",
+        "temperature",
+        "humidity",
+        "wind",
+        "total rainfall",
+        "solar radiation"
+      ],
+      "quality": "Daily station means as published by OAQ's CPCB provider; metric-level missing values remain missing and are never imputed. The current year is partial. OAQ's rainfall is the daily total (total rainfall). OAQ's CO from January 2025 to February 2026 is off the mg/m³ scale and is treated as missing, replaced by the CPCB archive's value for the same station-day where one exists. OAQ does not publish NO, 15-minute-mean rainfall, pressure or vertical wind speed.",
+      "provenance": "Fetched from https://oaq.notf.in/v1/provider=cpcb/ (station registry and per-station annual daily aggregates) by scripts/sync_oaq.py; attribution: Central Pollution Control Board (MoEFCC), Govt. of India, via OAQ."
+    },
+    {
+      "id": "cpcb_historical",
+      "title": "CPCB air quality and meteorology (archive)",
+      "provider": "Central Pollution Control Board (CPCB)",
+      "date_start": "2017-01-01",
+      "date_end": "2024-12-31",
+      "temporal_granularity": "Daily station observations",
+      "geographic_granularity": "535 stations · 277 cities · 30 states/UTs",
+      "records": 708224,
+      "fields": [
+        "PM2.5",
+        "PM10",
+        "NO",
+        "NO2",
+        "NOx",
+        "NH3",
+        "SO2",
+        "CO",
+        "ozone",
+        "temperature",
+        "humidity",
+        "wind",
+        "rainfall",
+        "solar radiation",
+        "pressure"
+      ],
+      "quality": "Daily values are used as published; metric-level missing values remain missing and are never imputed. Used only for station-years OAQ does not publish, chiefly 2017–2020.",
+      "provenance": "Bundled historical station table from the Sustainability Lab VayuChat project, derived from CPCB CAAQMS observations."
+    },
+    {
+      "id": "cpcb_2025",
+      "title": "CPCB 2025 extension",
+      "provider": "CPCB CAAQMS Data Repository",
+      "date_start": "2025-01-01",
+      "date_end": "2025-12-31",
+      "temporal_granularity": "Daily station observations",
+      "geographic_granularity": "412 stations · 214 cities",
+      "records": 150380,
+      "fields": [
+        "PM2.5",
+        "PM10",
+        "NO",
+        "NO2",
+        "NOx",
+        "NH3",
+        "SO2",
+        "CO",
+        "ozone",
+        "temperature",
+        "humidity",
+        "wind",
+        "rainfall",
+        "solar radiation",
+        "pressure"
+      ],
+      "quality": "Only station-years with at least 330 days reporting a core pollutant were retained. 112 partial station-years and 11 unavailable archives were excluded; no values were imputed. Used only for station-years OAQ does not publish.",
+      "provenance": "Downloaded from CPCB's 1-day raw station archives and retained at station-day grain."
+    },
+    {
+      "id": "station_locations",
+      "title": "Monitoring-station locations",
+      "provider": "OAQ CPCB station registry (oaq.notf.in), with addresses from the bundled CPCB station metadata",
+      "date_start": null,
+      "date_end": null,
+      "temporal_granularity": "Static metadata",
+      "geographic_granularity": "OAQ CPCB stations plus archive-only stations",
+      "records": null,
+      "fields": [
+        "station",
+        "site ID",
+        "address",
+        "latitude",
+        "longitude",
+        "city",
+        "state"
+      ],
+      "quality": "Names and coordinates follow OAQ's registry; stations OAQ no longer lists keep their archive coordinates. Addresses come from the bundled metadata where OAQ has none.",
+      "provenance": "provider=cpcb/meta/devices.csv from OAQ, synced by scripts/sync_oaq.py, merged with the original VayuChat station metadata table."
+    },
+    {
+      "id": "ncap_funding",
+      "title": "NCAP city funding and utilisation (historical)",
+      "provider": "National Clean Air Programme funding table",
+      "date_start": "2019-04-01",
+      "date_end": "2022-06-30",
+      "temporal_granularity": "Three fiscal-year release fields; utilisation snapshot in June 2022",
+      "geographic_granularity": "117 cities · 23 states",
+      "records": 117,
+      "fields": [
+        "FY 2019-20 release",
+        "FY 2020-21 release",
+        "FY 2021-22 release",
+        "total released",
+        "utilisation as of June 2022"
+      ],
+      "quality": "Funding fields are not extrapolated beyond FY 2021-22. The utilisation field is interpreted at state level.",
+      "provenance": "Bundled NCAP funding table from the Sustainability Lab VayuChat project."
+    },
+    {
+      "id": "ncap_program_finance_2025",
+      "title": "NCAP and XV-FC programme finance",
+      "provider": "CPCB PRANA · 18th NCAP Implementation Committee",
+      "date_start": "2019-04-01",
+      "date_end": "2025-08-18",
+      "temporal_granularity": "Fiscal-year released and utilised totals through FY 2025–26",
+      "geographic_granularity": "National programme totals · NCAP, XV-FC, and combined",
+      "records": 21,
+      "fields": [
+        "funds released (₹ crore)",
+        "funds utilised (₹ crore)",
+        "utilisation percentage"
+      ],
+      "quality": "Programme-wide totals are shown at their 18 August 2025 reporting snapshot. Annual utilisation can include expenditure from balances released in earlier years, so it is not interpreted as a same-year causal rate.",
+      "provenance": "Financial-status table in the official minutes of the 18th NCAP Implementation Committee meeting."
+    },
+    {
+      "id": "ncap_physical_progress_2025",
+      "title": "NCAP physical implementation progress",
+      "provider": "CPCB PRANA · 18th NCAP Implementation Committee",
+      "date_start": null,
+      "date_end": "2025-08-14",
+      "temporal_granularity": "Cumulative progress snapshot",
+      "geographic_granularity": "National programme totals · NCAP, XV-FC, and other-scheme convergence",
+      "records": 8,
+      "fields": [
+        "road pavement",
+        "mechanical sweeping machines",
+        "green area",
+        "C&D processing sites",
+        "electric buses",
+        "charging stations",
+        "crematoria",
+        "legacy waste remediation"
+      ],
+      "quality": "These are cumulative physical-output totals, not city-level observations or estimates of health impact.",
+      "provenance": "Physical-progress table in the official minutes of the 18th NCAP Implementation Committee meeting."
+    },
+    {
+      "id": "census_state_context",
+      "title": "State population, density, and decadal growth",
+      "provider": "Census of India 2011 via data.gov.in",
+      "date_start": "2001-01-01",
+      "date_end": "2011-12-31",
+      "temporal_granularity": "Decennial census",
+      "geographic_granularity": "India · 28 states · 7 union territories using 2011 boundaries",
+      "records": 36,
+      "fields": [
+        "population in 2011",
+        "population density in 2011",
+        "decadal population growth, 2001–2011"
+      ],
+      "quality": "Values are historical Census 2011 measurements, not current population estimates. Geographic boundaries are those used by the source table.",
+      "provenance": "Open Government Data Platform resource sourced from the Office of the Registrar General and Census Commissioner, India."
+    },
+    {
+      "id": "cpcb_naaqs",
+      "title": "National Ambient Air Quality Standards",
+      "provider": "Central Pollution Control Board (CPCB)",
+      "date_start": "2009-11-18",
+      "date_end": null,
+      "temporal_granularity": "Regulatory standard by pollutant and averaging period",
+      "geographic_granularity": "India · notified area categories",
+      "records": 22,
+      "fields": [
+        "pollutant",
+        "averaging period",
+        "standard limit",
+        "unit",
+        "area scope"
+      ],
+      "quality": "The table preserves annual, 24-hour, 8-hour, and 1-hour limits separately; VayuChat never substitutes one averaging period for another.",
+      "provenance": "CPCB Revised National Ambient Air Quality Standards notified in 2009."
+    },
+    {
+      "id": "state_metadata",
+      "title": "State area and administrative type",
+      "provider": "Bundled state metadata",
+      "date_start": null,
+      "date_end": null,
+      "temporal_granularity": "Static metadata",
+      "geographic_granularity": "31 states/UTs represented in the air-quality data",
+      "records": 31,
+      "fields": [
+        "area",
+        "union-territory flag"
+      ],
+      "quality": "Used for compatibility with historical analyses; Census-specific population questions use the separately versioned Census table.",
+      "provenance": "Bundled state metadata from the Sustainability Lab VayuChat project."
+    },
+    {
+      "id": "state_boundaries",
+      "title": "India state and union-territory boundaries",
+      "provider": "Open GeoJSON boundary compilation",
+      "date_start": null,
+      "date_end": null,
+      "temporal_granularity": "Static geometry",
+      "geographic_granularity": "36 state/UT polygons merged from 735 district boundaries; full detail on the server, ~200 m simplification in the browser",
+      "records": 36,
+      "fields": [
+        "state or union-territory name",
+        "polygon or multipolygon geometry"
+      ],
+      "quality": "Used only to draw choropleths. Analytical values and rankings come from the separately versioned official tabular sources; geometry does not change the computed result.",
+      "provenance": "Merged from geoBoundaries gbOpen IND ADM2 (2021) district boundaries (Pathways Data Pvt. Ltd. and lgdirectory.gov.in, ODbL 1.0) by scripts/prepare_states.py. Used for maps, place lookups and grid masks; no values come from it."
+    },
+    {
+      "id": "wrf_d01_daily",
+      "title": "Daily weather from WRF domain d01 (all India, 27 km)",
+      "provider": "WRF v4.7.1 simulation, Sustainability Lab, IIT Gandhinagar",
+      "date_start": "2023-01-01",
+      "date_end": "2024-12-31",
+      "temporal_granularity": "Daily (IST calendar day from eight 3-hourly model outputs)",
+      "geographic_granularity": "115 × 125 grid of 0.25° cells, 6.50–35.00°N, 67.50–98.50°E, interpolated from the 27 km Mercator domain",
+      "records": 115589375,
+      "fields": [
+        "Mean, maximum and minimum 2 m temperature",
+        "Relative humidity",
+        "Mean and maximum 10 m wind speed and direction",
+        "Rainfall",
+        "Mean and maximum boundary layer height",
+        "Downward solar radiation",
+        "Surface pressure"
+      ],
+      "quality": "Model simulation output, not station observation or forecast. Each question uses the finest domain covering the place. Daily maxima and minima come from 3-hourly instants and can miss intermediate peaks. Rainfall in the 3-hour interval ending at each ~10-day WRF re-initialisation is not recorded. 2 days have no output (2023-10-12, 2023-10-13) and are excluded. Stored as a NetCDF [time, lat, lon] dataset and queried with xarray, not as table rows.",
+      "provenance": "Built by scripts/build_wrf_weather.py from 5,842 3-hourly wrfout_d01 files."
+    },
+    {
+      "id": "wrf_d02_daily",
+      "title": "Daily weather from WRF domain d02 (North India, 9 km)",
+      "provider": "WRF v4.7.1 simulation, Sustainability Lab, IIT Gandhinagar",
+      "date_start": "2023-01-01",
+      "date_end": "2024-12-31",
+      "temporal_granularity": "Daily (IST calendar day from eight 3-hourly model outputs)",
+      "geographic_granularity": "89 × 99 grid of 0.08° cells, 23.76–30.80°N, 74.16–82.00°E, interpolated from the 9 km Mercator domain",
+      "records": 70849251,
+      "fields": [
+        "Mean, maximum and minimum 2 m temperature",
+        "Relative humidity",
+        "Mean and maximum 10 m wind speed and direction",
+        "Rainfall",
+        "Mean and maximum boundary layer height",
+        "Downward solar radiation",
+        "Surface pressure"
+      ],
+      "quality": "Model simulation output, not station observation or forecast. Each question uses the finest domain covering the place. Daily maxima and minima come from 3-hourly instants and can miss intermediate peaks. Rainfall in the 3-hour interval ending at each ~10-day WRF re-initialisation is not recorded. 2 days have no output (2023-10-12, 2023-10-13) and are excluded. Stored as a NetCDF [time, lat, lon] dataset and queried with xarray, not as table rows.",
+      "provenance": "Built by scripts/build_wrf_weather.py from 5,842 3-hourly wrfout_d02 files."
+    },
+    {
+      "id": "wrf_d03_daily",
+      "title": "Daily weather from WRF domain d03 (South India, 9 km)",
+      "provider": "WRF v4.7.1 simulation, Sustainability Lab, IIT Gandhinagar",
+      "date_start": "2023-01-01",
+      "date_end": "2024-12-31",
+      "temporal_granularity": "Daily (IST calendar day from eight 3-hourly model outputs)",
+      "geographic_granularity": "96 × 99 grid of 0.08° cells, 10.16–17.76°N, 74.40–82.24°E, interpolated from the 9 km Mercator domain",
+      "records": 76421664,
+      "fields": [
+        "Mean, maximum and minimum 2 m temperature",
+        "Relative humidity",
+        "Mean and maximum 10 m wind speed and direction",
+        "Rainfall",
+        "Mean and maximum boundary layer height",
+        "Downward solar radiation",
+        "Surface pressure"
+      ],
+      "quality": "Model simulation output, not station observation or forecast. Each question uses the finest domain covering the place. Daily maxima and minima come from 3-hourly instants and can miss intermediate peaks. Rainfall in the 3-hour interval ending at each ~10-day WRF re-initialisation is not recorded. 2 days have no output (2023-10-12, 2023-10-13) and are excluded. Stored as a NetCDF [time, lat, lon] dataset and queried with xarray, not as table rows.",
+      "provenance": "Built by scripts/build_wrf_weather.py from 5,841 3-hourly wrfout_d03 files."
+    },
+    {
+      "id": "wrf_d04_daily",
+      "title": "Daily weather from WRF domain d04 (East India, 9 km)",
+      "provider": "WRF v4.7.1 simulation, Sustainability Lab, IIT Gandhinagar",
+      "date_start": "2023-01-01",
+      "date_end": "2024-12-31",
+      "temporal_granularity": "Daily (IST calendar day from eight 3-hourly model outputs)",
+      "geographic_granularity": "92 × 99 grid of 0.08° cells, 18.72–26.00°N, 83.76–91.60°E, interpolated from the 9 km Mercator domain",
+      "records": 73237428,
+      "fields": [
+        "Mean, maximum and minimum 2 m temperature",
+        "Relative humidity",
+        "Mean and maximum 10 m wind speed and direction",
+        "Rainfall",
+        "Mean and maximum boundary layer height",
+        "Downward solar radiation",
+        "Surface pressure"
+      ],
+      "quality": "Model simulation output, not station observation or forecast. Each question uses the finest domain covering the place. Daily maxima and minima come from 3-hourly instants and can miss intermediate peaks. Rainfall in the 3-hour interval ending at each ~10-day WRF re-initialisation is not recorded. 2 days have no output (2023-10-12, 2023-10-13) and are excluded. Stored as a NetCDF [time, lat, lon] dataset and queried with xarray, not as table rows.",
+      "provenance": "Built by scripts/build_wrf_weather.py from 5,842 3-hourly wrfout_d04 files."
+    },
+    {
+      "id": "district_boundaries",
+      "title": "India district boundaries (place lookup)",
+      "provider": "geoBoundaries gbOpen IND ADM2; Pathways Data Pvt. Ltd. and lgdirectory.gov.in",
+      "date_start": "2021-01-01",
+      "date_end": "2021-12-31",
+      "temporal_granularity": "Boundaries as of 2021",
+      "geographic_granularity": "735 district polygons, each tagged with its state",
+      "records": 735,
+      "fields": [
+        "District name",
+        "State",
+        "Boundary polygon"
+      ],
+      "quality": "Used only to locate places for the weather grid (coordinates, cells and map outline); no values come from it. Simplified geometry; districts created after 2021 are not separate.",
+      "provenance": "Open Data Commons Open Database License 1.0. Prepared by scripts/prepare_districts.py."
+    },
+    {
+      "id": "cams_global_forecast",
+      "title": "CAMS global air-quality forecast (latest run)",
+      "provider": "Copernicus Atmosphere Monitoring Service (CAMS), via the Copernicus Atmosphere Data Store",
+      "date_start": "rolling",
+      "date_end": "rolling (5 days ahead of the latest run)",
+      "temporal_granularity": "Hourly, 0–120 hours from each 00/12 UTC run; times shown in IST",
+      "geographic_granularity": "0.4° (~44 km) grid, 83 × 86 cells over 5–38°N, 66–100°E",
+      "records": 6909584,
+      "fields": [
+        "PM2.5",
+        "PM10",
+        "NO2",
+        "Ozone",
+        "SO2",
+        "CO",
+        "Total aerosol optical depth",
+        "Dust aerosol optical depth"
+      ],
+      "quality": "Model forecast, not measurement. Coarse for cities (one cell is ~44 km), and CAMS PM2.5 is known to differ from ground monitors over South Asia, so it complements CPCB stations rather than replacing them. Gases are converted from mixing ratios at the lowest model level (~10 m). The newest processed run is served; runs are refreshed automatically.",
+      "provenance": "CC-BY-4.0. Contains modified Copernicus Atmosphere Monitoring Service information. Downloaded and processed by scripts/update_cams_forecast.py."
+    },
+    {
+      "id": "nasa_firms_fires",
+      "title": "NASA FIRMS active-fire detections over India",
+      "provider": "NASA Fire Information for Resource Management System (FIRMS), LANCE / ESDIS",
+      "date_start": "rolling",
+      "date_end": "rolling (near-real-time, refreshed every 3 hours)",
+      "temporal_granularity": "Per satellite overpass (VIIRS ~01:30/13:30, MODIS ~10:30/22:30 local); summarised by IST day",
+      "geographic_granularity": "Point detections (VIIRS 375 m, MODIS 1 km pixels), tagged with state and district",
+      "records": null,
+      "fields": [
+        "Detection location and time",
+        "Fire radiative power (MW)",
+        "Confidence",
+        "Day/night",
+        "State",
+        "District"
+      ],
+      "quality": "Satellite thermal-anomaly detections, not fires or burned area: one fire can be detected by several satellites, and fires under cloud or smoke, or small and brief, are missed. Persistent detections at coal fields, steel plants and refineries are industrial heat sources. Near-real-time processing; history accumulates from the first download, and older seasons need an archive backfill.",
+      "provenance": "We acknowledge the use of data from NASA's Fire Information for Resource Management System (FIRMS), part of NASA's Earth Science Data and Information System (ESDIS). Downloaded by scripts/update_firms.py."
+    }
+  ]
+}

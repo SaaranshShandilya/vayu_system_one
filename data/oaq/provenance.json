@@ -1,0 +1,60 @@
+{
+  "generated_at_utc": "2026-11-25T09:52:30+00:00",
+  "source": "OAQ – India's Open Air Quality Platform (https://oaq.notf.in)",
+  "provider": "cpcb",
+  "attribution": "Central Pollution Control Board (MoEFCC), Govt. of India, via OAQ",
+  "endpoints": {
+    "devices": "https://oaq.notf.in/v1/provider=cpcb/meta/devices.csv",
+    "station_day": "https://oaq.notf.in/v1/provider=cpcb/history/aggregates/{id}/annual_{year}.json"
+  },
+  "years_requested": [
+    2021,
+    2022,
+    2023,
+    2024,
+    2025,
+    2026
+  ],
+  "stations_in_registry": 641,
+  "station_years_published": 2814,
+  "failure_count": 0,
+  "failures": [],
+  "rows": 848272,
+  "stations": 641,
+  "cities": 331,
+  "states": 33,
+  "date_start": "2021-01-01",
+  "date_end": "2026-11-24",
+  "by_year": [
+    {
+      "year": 2021,
+      "rows": 85005,
+      "stations": 280
+    },
+    {
+      "year": 2022,
+      "rows": 103883,
+      "stations": 350
+    },
+    {
+      "year": 2023,
+      "rows": 143663,
+      "stations": 465
+    },
+    {
+      "year": 2024,
+      "rows": 164727,
+      "stations": 534
+    },
+    {
+      "year": 2025,
+      "rows": 175569,
+      "stations": 544
+    },
+    {
+      "year": 2026,
+      "rows": 175425,
+      "stations": 641
+    }
+  ]
+}
