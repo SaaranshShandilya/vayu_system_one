@@ -1,6 +1,8 @@
 export type SessionState = {
   authenticated: boolean;
   configured: boolean;
+  offline?: boolean;
+  basemap?: { tiles: string; labels: string; attribution: string } | null;
 };
 
 export type DataInfo = {

@@ -15,13 +15,24 @@ low confidence, a spent quota, or any error. It never raises.
 Free models only. The model id must end in ":free", every request caps the
 price at zero and forbids fallbacks, and a response that reports a cost turns
 the router off until restart.
+
+``base_url`` points instead at any server that speaks the same
+``/v1/systemone`` protocol: llama.cpp ``llama-server`` inside the deployment
+(a pplx-decider or Liquid d1 GGUF), or Liquid's hosted API
+(``https://api.liquid.ai/decisions``, models ``d1.2`` and ``d1.2-ultra``). The
+questions and the checks are the same; there is no free-model rule, and the
+request is prepared as the reference clients prepare it (see
+``local_request``). Whether the server is on premises is decided by its
+address, not by the fact that a URL was given.
 """
 
 from __future__ import annotations
 
 import asyncio
 import datetime as dt
+import json
 import logging
+import re
 import time
 import typing
 from collections import Counter, deque
@@ -52,11 +63,51 @@ from .question_slots import (
 logger = logging.getLogger("vayuchat.decisions")
 
 ENDPOINT = "https://openrouter.ai/api/v1/systemone"
+LOCAL_PATH = "/v1/systemone"
+# Control tokens (pplx-decider's Qwen3.5 tokenizer, Liquid's LFM tokenizer and
+# other ChatML-style ones all spell them <|...|>). Written into a request
+# literally they would be read as structure, so a question could forge one;
+# the reference clients swap the angle brackets for full-width ones.
+SPECIAL_TOKEN = re.compile(r"<\|[A-Za-z0-9_]{1,40}\|>")
+DEFAULT_INSTRUCTIONS = "Choose the best matching option."
 FREE_SUFFIX = ":free"
 NO_PRICE = {"prompt": 0, "completion": 0}
 # Functions whose answer needs written text (a clarifying question), or a
 # choice between overlapping datasets that depends on dates.
 GEMINI_ONLY = frozenset({"clarify_question", "state_compare"})
+
+
+def _plain(value: Any) -> str:
+    text = value if isinstance(value, str) else json.dumps(value, ensure_ascii=False)
+    return SPECIAL_TOKEN.sub(lambda m: "\uff1c" + m.group(0)[1:-1] + "\uff1e", text)
+
+
+def local_request(state: dict[str, str], questions: dict[str, Any]) -> dict[str, Any]:
+    """The request body for a llama.cpp Decider server.
+
+    The hosted API takes the state as an object and serializes it itself;
+    llama.cpp takes text. This matches the published v1.3 client: the state as
+    JSON text (``ensure_ascii=False``), default instructions where none are
+    given, and control tokens escaped in every text field.
+    """
+    prepared: dict[str, Any] = {}
+    for name, spec in questions.items():
+        item: dict[str, Any] = {
+            "type": spec["type"],
+            "instructions": _plain(spec.get("instructions") or DEFAULT_INSTRUCTIONS),
+        }
+        criteria = spec.get("criteria")
+        if spec["type"] == "choice":
+            item["criteria"] = {
+                _plain(key): None if value is None else _plain(value)
+                for key, value in criteria.items()
+            }
+        elif spec["type"] == "score":
+            item["criteria"] = [_plain(value) for value in criteria]
+        elif criteria:
+            item["criteria"] = {key: _plain(value) if value else value for key, value in criteria.items()}
+        prepared[name] = item
+    return {"state": _plain(state), "questions": prepared}
 
 
 # Questions -----------------------------------------------------------------
@@ -458,11 +509,36 @@ def plan_from_answers(
             return Proposal(None, "unsure it is out of scope", confidence)
         return Proposal(RoutedAnalysis([RoutedToolCall(tool, definition.arguments_model().model_dump())]), "", confidence)
 
+    call, reason, confidence = build_call(tool, answers, slots, clock, names, confidence)
+    if call is None:
+        return Proposal(None, reason, confidence)
+    if confidence < min_confidence:
+        return Proposal(None, "low confidence", confidence)
+    return Proposal(RoutedAnalysis([call]), "", confidence, dict(slots.aliases))
+
+
+def build_call(
+    tool: str,
+    answers: dict[str, dict[str, Any]],
+    slots: Slots,
+    clock: Clock,
+    names: Lexicon,
+    confidence: float = 1.0,
+    questions: dict[str, dict[str, Any]] | None = None,
+) -> tuple[RoutedToolCall | None, str, float]:
+    """One validated call of ``tool`` from the answers and the code-read slots.
+
+    Returns the call (or None), the reason when there is none, and the
+    confidence: the lowest of ``confidence`` and every closed answer used.
+    ``questions`` are the question specs asked (default: ``QUESTIONS``).
+    """
+    questions = QUESTIONS if questions is None else questions
+    definition = TOOL_BY_NAME[tool]
     fields = definition.arguments_model.model_fields
     try:
         arguments = fill_open_arguments(tool, set(fields) & OPEN_FIELDS, slots, clock, names)
     except NeedsModel as error:
-        return Proposal(None, f"slots: {error}", confidence)
+        return None, f"slots: {error}", confidence
     for name, info in fields.items():
         if name in OPEN_FIELDS:
             continue
@@ -472,7 +548,7 @@ def plan_from_answers(
             confidence = min(confidence, max(colours, 1 - colours))
             if colours < 0.5:
                 continue
-        if QUESTIONS.get(key, {}).get("type") != "choice":
+        if questions.get(key, {}).get("type") != "choice" or key not in answers:
             continue
         value = answers[key]["choice"]
         if name == "region" and value == "none":
@@ -480,16 +556,14 @@ def plan_from_answers(
         if value not in literal_options(info.annotation):
             # A shared question can hold options only some functions take
             # ("sequence" is a map, not a ranking).
-            return Proposal(None, f"{name}={value} does not fit {tool}", confidence)
+            return None, f"{name}={value} does not fit {tool}", confidence
         arguments[name] = value
         confidence = min(confidence, _top_probability(answers[key]))
-    if confidence < min_confidence:
-        return Proposal(None, "low confidence", confidence)
     try:
         validated = definition.arguments_model.model_validate(arguments).model_dump()
     except ValueError:
-        return Proposal(None, "arguments did not validate", confidence)
-    return Proposal(RoutedAnalysis([RoutedToolCall(tool, validated)]), "", confidence, dict(slots.aliases))
+        return None, "arguments did not validate", confidence
+    return RoutedToolCall(tool, validated), "", confidence
 
 
 # The client ----------------------------------------------------------------
@@ -562,22 +636,35 @@ class DecisionRouter:
         transport: httpx.AsyncBaseTransport | None = None,
         names: Callable[[], Lexicon] = lexicon,
         clock: Callable[[], Clock] = Clock.now,
+        base_url: str = "",
     ) -> None:
-        if not api_key:
-            raise ValueError("the decision router needs an OpenRouter key")
-        if not model.endswith(FREE_SUFFIX):
-            raise ValueError(f"the decision router only uses free models; {model!r} does not end in {FREE_SUFFIX!r}")
+        # direct: a /v1/systemone server named by URL (llama.cpp or Liquid),
+        # not OpenRouter. local: that server is on the private network.
+        self.direct = bool(base_url)
+        self.local = self.direct and _on_private_network(base_url)
+        if not self.direct:
+            if not api_key:
+                raise ValueError("the decision router needs an OpenRouter key")
+            if not model.endswith(FREE_SUFFIX):
+                raise ValueError(f"the decision router only uses free models; {model!r} does not end in {FREE_SUFFIX!r}")
         self.model = model
         self._key = api_key
+        self._endpoint = base_url.rstrip("/") + LOCAL_PATH if self.direct else ENDPOINT
         self._min_confidence = min_confidence
         self._guard_threshold = guard_threshold
         self._quota = Quota(rpm, rpd)
         self._timeout = timeout_seconds
-        self._client = httpx.AsyncClient(timeout=timeout_seconds, transport=transport)
+        # A local server is reached directly: an HTTP(S)_PROXY setting would
+        # carry every question off the private network.
+        self._client = httpx.AsyncClient(
+            timeout=timeout_seconds, transport=transport, trust_env=not self.local
+        )
         self._names, self._clock = names, clock
         self._outcomes: Counter[str] = Counter()
         self._failures = 0
         self.disabled_reason = ""
+        # What a paid direct server (Liquid's hosted API) reports it charged.
+        self.spent_usd = 0.0
 
     async def aclose(self) -> None:
         await self._client.aclose()
@@ -585,9 +672,11 @@ class DecisionRouter:
     def stats(self) -> dict[str, Any]:
         return {
             "model": self.model,
+            "on_premises": self.local,
             "disabled_reason": self.disabled_reason,
             **self._quota.stats(),
             "outcomes": dict(self._outcomes),
+            "spent_usd": round(self.spent_usd, 6),
         }
 
     def record(self, outcome: str) -> None:
@@ -651,20 +740,27 @@ class DecisionRouter:
         try:
             # Bounds the whole call; httpx's own timeout is per network step.
             async with asyncio.timeout(self._timeout):
-                response = await self._client.post(
-                    ENDPOINT,
-                    headers={"Authorization": f"Bearer {self._key}"},
-                    json={
-                        "model": self.model,
-                        "state": state,
-                        "questions": questions,
-                        "provider": {
-                            "max_price": NO_PRICE,
-                            "allow_fallbacks": False,
-                            "data_collection": "deny",
+                if self.direct:
+                    response = await self._client.post(
+                        self._endpoint,
+                        headers={"Authorization": f"Bearer {self._key}"} if self._key else {},
+                        json={"model": self.model, **local_request(state, questions)},
+                    )
+                else:
+                    response = await self._client.post(
+                        ENDPOINT,
+                        headers={"Authorization": f"Bearer {self._key}"},
+                        json={
+                            "model": self.model,
+                            "state": state,
+                            "questions": questions,
+                            "provider": {
+                                "max_price": NO_PRICE,
+                                "allow_fallbacks": False,
+                                "data_collection": "deny",
+                            },
                         },
-                    },
-                )
+                    )
         except (httpx.HTTPError, TimeoutError) as error:
             self._note_failure()
             return f"unreachable: {type(error).__name__}"
@@ -672,7 +768,9 @@ class DecisionRouter:
             return self._refused(response)
         body = response.json()
         cost = float((body.get("usage") or {}).get("cost") or 0)
-        if cost > 0:
+        self.spent_usd += cost
+        # OpenRouter must stay free; a direct server (Liquid) is paid by design.
+        if cost > 0 and not self.direct:
             self.disabled_reason = "a request on a free model reported a cost"
             logger.error("Decision router off until restart: %s", self.disabled_reason)
             return f"disabled: {self.disabled_reason}"
@@ -716,18 +814,30 @@ class DecisionRouter:
         return f"refused: HTTP {status}"
 
 
+def _on_private_network(url: str) -> bool:
+    from .egress import Allowlist, OfflineViolation, url_host
+
+    try:
+        return Allowlist().allows_host(url_host(url))
+    except OfflineViolation:
+        return False
+
+
 def build_decision_router(settings: Settings) -> DecisionRouter | None:
     """The process-wide router, or None when off or not usable."""
     if not settings.decision_router_enabled:
         return None
     try:
         return DecisionRouter(
-            settings.open_router_key,
+            # A local server takes an optional shared secret, never the
+            # OpenRouter key.
+            settings.decision_router_api_key if settings.decision_router_url else settings.open_router_key,
             settings.decision_router_model,
             min_confidence=settings.decision_router_min_confidence,
             rpm=settings.decision_router_rpm,
             rpd=settings.decision_router_rpd,
             timeout_seconds=settings.decision_router_timeout_seconds,
+            base_url=settings.decision_router_url,
         )
     except ValueError as error:
         logger.error("Decision router is off: %s", error)

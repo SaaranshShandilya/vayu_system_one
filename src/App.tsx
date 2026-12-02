@@ -5,6 +5,7 @@ import { LogoStrip } from "./LogoStrip";
 import { ChatMessage } from "./ChatMessage";
 import { ArrowIcon, DatabaseIcon, MenuIcon, PlusIcon } from "./icons";
 import { LoginScreen } from "./LoginScreen";
+import { configureBasemap } from "./mapStyle";
 import { featuredPrompts } from "./prompts";
 import { Sidebar } from "./Sidebar";
 import type { ConversationMessage, DataInfo, SessionState } from "./types";
@@ -34,7 +35,10 @@ export default function App() {
   useEffect(() => {
     api
       .session()
-      .then(setSession)
+      .then((state) => {
+        configureBasemap(state.basemap);
+        setSession(state);
+      })
       .catch(() => setSession({ authenticated: false, configured: false }));
   }, []);
 
@@ -136,9 +140,8 @@ export default function App() {
     return (
       <LoginScreen
         configured={session.configured}
-        onAuthenticated={() =>
-          setSession({ authenticated: true, configured: session.configured })
-        }
+        offline={Boolean(session.offline)}
+        onAuthenticated={() => setSession({ ...session, authenticated: true })}
       />
     );
   }
@@ -270,8 +273,9 @@ export default function App() {
             </button>
           </form>
           <p>
-            NLQ → a decision model or Gemini selects a typed function → VayuChat validates
-            and runs read-only DuckDB SQL → answer, table, or chart.
+            {session.offline
+              ? "NLQ → an on-premises model selects a typed function → VayuChat validates and runs read-only DuckDB SQL → answer, table, or chart. Nothing leaves this server."
+              : "NLQ → a decision model or Gemini selects a typed function → VayuChat validates and runs read-only DuckDB SQL → answer, table, or chart."}
           </p>
         </div>
       </main>

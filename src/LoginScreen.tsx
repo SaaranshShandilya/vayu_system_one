@@ -5,10 +5,11 @@ import { ArrowIcon, LockIcon } from "./icons";
 
 type LoginScreenProps = {
   configured: boolean;
+  offline?: boolean;
   onAuthenticated: () => void;
 };
 
-export function LoginScreen({ configured, onAuthenticated }: LoginScreenProps) {
+export function LoginScreen({ configured, offline = false, onAuthenticated }: LoginScreenProps) {
   const [password, setPassword] = useState("");
   const [error, setError] = useState("");
   const [submitting, setSubmitting] = useState(false);
@@ -49,7 +50,8 @@ export function LoginScreen({ configured, onAuthenticated }: LoginScreenProps) {
           <h1 id="login-heading">Ask India’s air what changed.</h1>
           <p>
             Explore daily pollution, weather, city, state, and NCAP funding data
-            from 2017 to today with a Gemini-powered analyst.
+            from 2017 to today with{" "}
+            {offline ? "an analyst model that runs on this server" : "a Gemini-powered analyst"}.
           </p>
         </div>
 

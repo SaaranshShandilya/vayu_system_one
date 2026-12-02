@@ -26,6 +26,12 @@ and runs read-only DuckDB SQL → answer, table, or chart.**
 2. The backend builds and runs read-only DuckDB SQL.
 3. Gemini composes only the verified result sets, then suggests follow-up questions.
 
+**On-premises build.** With `OFFLINE_MODE=on`, the same pipeline runs on an
+open-weight model served inside the deployment (vLLM, llama.cpp, Ollama), and
+nothing is sent to Google or any other outside service. See
+[docs/OFFLINE.md](docs/OFFLINE.md) for the deployment, the no-egress
+safeguards, and how small models are kept accurate.
+
 The function library uses reusable analytical primitives rather than one
 function per question. It covers city and state summaries, rankings,
 thresholds, trends, seasons, weekday/weekend and measured-threshold

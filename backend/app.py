@@ -8,6 +8,7 @@ import time
 from contextlib import asynccontextmanager
 from dataclasses import dataclass, field
 from pathlib import Path
+from urllib.parse import urlsplit
 from typing import Any
 
 from fastapi import Depends, FastAPI, HTTPException, Request, Response, status
@@ -29,7 +30,11 @@ from . import oaq
 from .oaq_sync import start_background_refresh
 from .oaq_sync import sync as sync_oaq
 from .decision_router import DecisionRouter, build_decision_router
+from .system_one import SystemOnePlanner
 from .gemini_service import GeminiService, RoutedAnalysis, RoutedToolCall, build_key_pool
+from .egress import check_offline_settings, install_egress_guard, url_host
+from .grounding import ground_narrative
+from .local_llm import LocalLLM, LocalModelUnavailable
 from .weather_grid import VARIABLES as WEATHER_VARIABLES
 from .weather_grid import WEATHER_TOOL_NAMES, weather_grid
 from .cams_forecast import CAMS_TOOL_NAMES, cams_forecast
@@ -1076,7 +1081,25 @@ def routing_alignment_issue(
 @asynccontextmanager
 async def lifespan(instance: FastAPI):
     settings = get_settings()
-    if not oaq.STATION_DAY_PATH.exists() and oaq.api_key():
+    if settings.offline_mode:
+        # Refuse to start rather than run with an endpoint off the private
+        # network; then block any public connection from this process.
+        for warning in check_offline_settings(settings):
+            logger.warning(warning)
+        install_egress_guard(settings.offline_allowed_hosts)
+        database.allow_extension_downloads = False
+        logger.info(
+            "Offline mode: language model at %s, decision model %s, no OAQ sync",
+            "none (decision model only)" if settings.system_one_only else url_host(settings.local_llm_base_url),
+            f"at {url_host(settings.decision_router_url)}"
+            if settings.decision_router_enabled
+            else "off",
+        )
+    if (
+        not settings.offline_mode
+        and not oaq.STATION_DAY_PATH.exists()
+        and oaq.api_key()
+    ):
         logger.info("No OAQ cache yet; fetching CPCB station data from OAQ")
         await asyncio.to_thread(sync_oaq)
     logger.info("Loading VayuChat datasets")
@@ -1084,14 +1107,17 @@ async def lifespan(instance: FastAPI):
     logger.info("VayuChat datasets ready: %s", database.stats())
     stop_refresh = (
         start_background_refresh(settings.oaq_refresh_hours, database.initialize)
-        if oaq.api_key()
+        if oaq.api_key() and not settings.offline_mode
         else None
     )
     if stop_refresh is None:
         logger.info("OAQ background refresh is off")
     # One pool per process, built once: keys and their quota windows are
     # process-wide state, not per-request state.
-    instance.state.key_pool = build_key_pool(settings)
+    instance.state.key_pool = (
+        None if settings.uses_local_llm or settings.system_one_only else build_key_pool(settings)
+    )
+    instance.state.local_llm = LocalLLM.from_settings(settings)
     # Bounds how many turns contend for the pool at once. The pool itself is
     # the real limiter; this just stops a flood from queueing inside the app.
     instance.state.chat_slots = (
@@ -1099,16 +1125,37 @@ async def lifespan(instance: FastAPI):
         if settings.api_concurrency_limit > 0
         else None
     )
-    if instance.state.key_pool is None:
+    if settings.system_one_only:
+        logger.info("Decision model only: no language model is used")
+    elif settings.uses_local_llm:
+        if instance.state.local_llm is None:
+            logger.warning(
+                "LLM_PROVIDER=local needs LOCAL_LLM_BASE_URL and "
+                "LOCAL_LLM_MODEL; /api/chat will return 503"
+            )
+        else:
+            logger.info("Local model ready: %s", instance.state.local_llm.stats())
+    elif instance.state.key_pool is None:
         logger.warning("No Gemini API key configured; /api/chat will return 503")
     else:
         logger.info("Gemini key pool ready: %s", instance.state.key_pool.stats())
     router = build_decision_router(settings)
     instance.state.decision_router = router
     logger.info("Decision router: %s", router.stats() if router else "off")
+    instance.state.system_one = (
+        SystemOnePlanner(
+            router,
+            min_confidence=settings.system_one_min_confidence,
+            check=routing_alignment_issue,
+        )
+        if settings.system_one_only and router is not None
+        else None
+    )
     yield
     if router is not None:
         await router.aclose()
+    if instance.state.local_llm is not None:
+        await instance.state.local_llm.aclose()
     if stop_refresh is not None:
         stop_refresh.set()
 
@@ -1130,20 +1177,48 @@ async def security_headers(request: Request, call_next):
     response.headers["Permissions-Policy"] = (
         "camera=(), microphone=(), geolocation=(), payment=()"
     )
+    settings = get_settings()
+    # Basemap tiles are the only images from another origin, and only from
+    # the configured tile server (Esri by default; none, or a self-hosted
+    # server, offline).
+    img_src = " ".join(["'self'", "data:", *sorted(basemap_origins(settings))])
+    frame_ancestors = (
+        "'self'"
+        if settings.offline_mode
+        else "'self' https://huggingface.co https://*.huggingface.co"
+    )
     response.headers["Content-Security-Policy"] = (
         "default-src 'self'; "
         "script-src 'self'; "
         "style-src 'self' 'unsafe-inline'; "
-        # Basemap tiles for station maps (Esri light grey canvas).
-        "img-src 'self' data: https://server.arcgisonline.com; "
+        f"img-src {img_src}; "
         "font-src 'self'; "
         "connect-src 'self'; "
-        "frame-ancestors 'self' https://huggingface.co https://*.huggingface.co; "
+        f"frame-ancestors {frame_ancestors}; "
         "base-uri 'self'; form-action 'self'"
     )
     if request.url.path.startswith("/api/"):
         response.headers["Cache-Control"] = "no-store"
     return response
+
+
+def basemap_origins(settings: Settings) -> set[str]:
+    origins = set()
+    for url in (settings.basemap_tile_url, settings.basemap_label_url):
+        parts = urlsplit(url)
+        if parts.scheme in {"http", "https"} and parts.netloc:
+            origins.add(f"{parts.scheme}://{parts.netloc}")
+    return origins
+
+
+def basemap_config(settings: Settings) -> dict[str, str] | None:
+    if not settings.basemap_tile_url:
+        return None
+    return {
+        "tiles": settings.basemap_tile_url,
+        "labels": settings.basemap_label_url,
+        "attribution": settings.basemap_attribution,
+    }
 
 
 def settings_dependency() -> Settings:
@@ -1175,6 +1250,10 @@ def decision_router(request: Request) -> DecisionRouter | None:
     return getattr(request.app.state, "decision_router", None)
 
 
+def local_llm(request: Request) -> LocalLLM | None:
+    return getattr(request.app.state, "local_llm", None)
+
+
 @asynccontextmanager
 async def chat_slot(request: Request):
     slots = getattr(request.app.state, "chat_slots", None)
@@ -1198,6 +1277,8 @@ async def session_status(
             and verify_session_token(token, settings.app_password)
         ),
         "configured": settings.is_configured,
+        "offline": settings.offline_mode,
+        "basemap": basemap_config(settings),
     }
 
 
@@ -1262,7 +1343,11 @@ async def key_status(request: Request):
     """Pool headroom, per key. Keys appear only as fingerprints."""
     pool = key_pool(request)
     router = decision_router(request)
-    routing = {"decision_router": router.stats() if router else None}
+    llm = local_llm(request)
+    routing = {
+        "decision_router": router.stats() if router else None,
+        "local_llm": llm.stats() if llm else None,
+    }
     if pool is None:
         return {"configured": False, "pool": {}, "keys": [], **routing}
     return {"configured": True, "pool": pool.stats(), "keys": pool.snapshot(), **routing}
@@ -1279,6 +1364,29 @@ async def chat(
     settings: Settings = Depends(settings_dependency),
 ):
     require_same_origin(request)
+    if settings.system_one_only:
+        planner = getattr(request.app.state, "system_one", None)
+        if planner is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail="No decision model is configured. Set DECISION_ROUTER_URL.",
+            )
+        async with chat_slot(request):
+            return await run_chat_turn(body, settings, None, None, system_one=planner)
+    if settings.uses_local_llm:
+        llm = local_llm(request)
+        if llm is None:
+            raise HTTPException(
+                status_code=status.HTTP_503_SERVICE_UNAVAILABLE,
+                detail=(
+                    "No local model is configured. Set LOCAL_LLM_BASE_URL "
+                    "and LOCAL_LLM_MODEL."
+                ),
+            )
+        async with chat_slot(request):
+            return await run_chat_turn(
+                body, settings, None, decision_router(request), local_llm=llm
+            )
     pool = key_pool(request)
     if pool is None:
         raise HTTPException(
@@ -1304,16 +1412,27 @@ def model_service_busy(exc: BaseException) -> bool:
     return False
 
 
-def busy_response(started_at: float, method_note: str) -> ChatResponse:
+def busy_response(
+    started_at: float, method_note: str, *, local: bool = False
+) -> ChatResponse:
     """An honest answer when the model service, not the question, was the problem."""
-    return ChatResponse(
-        answer=(
+    if local:
+        answer = (
+            "The on-premises model server is busy or not reachable, so this "
+            "question was not answered. Please try again in a minute."
+        )
+        reason = "The model server did not answer within this turn's time budget."
+    else:
+        answer = (
             "VayuChat is at its shared request limit right now, so this "
             "question was not sent to the model. Please try again in a "
             "minute."
-        ),
+        )
+        reason = "Every configured API key is currently rate limited or busy."
+    return ChatResponse(
+        answer=answer,
         key_points=[
-            "Every configured API key is currently rate limited or busy.",
+            reason,
             "No analysis was run, so nothing was answered from guesswork.",
         ],
         method_note=method_note,
@@ -1321,7 +1440,7 @@ def busy_response(started_at: float, method_note: str) -> ChatResponse:
         columns=[],
         rows=[],
         visualization="none",
-        title="Request limit reached",
+        title="Model server unavailable" if local else "Request limit reached",
         x_key="",
         y_keys=[],
         truncated=False,
@@ -1341,7 +1460,8 @@ class PlannedTurn:
     aliases: dict[str, str] = field(default_factory=dict)
 
 
-# Why the decision router left a question to Gemini, in words for the user.
+# Why the decision router left a question to the language model (Gemini, or
+# the on-premises model offline), in words for the user.
 DEFERRAL_NOTES = {
     "guard: compound": "it asks for more than one analysis",
     "guard: causal": "it asks about cause",
@@ -1353,7 +1473,7 @@ DEFERRAL_NOTES = {
 }
 
 
-def deferral_note(reason: str) -> str:
+def deferral_note(reason: str, fallback: str = "Gemini") -> str:
     detail = DEFERRAL_NOTES.get(reason)
     if detail is None:
         kind = reason.split(":")[0]
@@ -1366,12 +1486,13 @@ def deferral_note(reason: str) -> str:
             "disabled": "the decision model is switched off",
             "error": "the decision model was unavailable",
         }.get(kind, "the decision model could not plan it fully")
-    return f"Left to Gemini: {detail}."
+    return f"Left to {fallback}: {detail}."
 
 
 async def decided_turn(
     router: DecisionRouter | None,
     body: ChatRequest,
+    fallback: str = "Gemini",
 ) -> PlannedTurn:
     """The decision model's plan, checked and run; not executed means ask Gemini.
 
@@ -1382,12 +1503,12 @@ async def decided_turn(
         return PlannedTurn(None)
     proposal = await router.propose(body.message, body.history)
     if proposal.routed is None:
-        return PlannedTurn(None, note=deferral_note(proposal.reason))
+        return PlannedTurn(None, note=deferral_note(proposal.reason, fallback))
     issue = routing_alignment_issue(body.message, proposal.routed.calls, body.history)
     if issue:
         router.record("rejected by the plan check")
-        logger.info("Decision plan rejected, asking Gemini: %s", issue)
-        return PlannedTurn(None, note="Left to Gemini: the decision model's plan did not pass the plan check.")
+        logger.info("Decision plan rejected, asking %s: %s", fallback, issue)
+        return PlannedTurn(None, note=f"Left to {fallback}: the decision model's plan did not pass the plan check.")
     try:
         executed = [
             execute_analysis(call)
@@ -1395,8 +1516,8 @@ async def decided_turn(
         ]
     except Exception:
         router.record("did not execute")
-        logger.exception("Decision plan did not execute; asking Gemini")
-        return PlannedTurn(None, note="Left to Gemini: the decision model's plan did not run.")
+        logger.exception("Decision plan did not execute; asking %s", fallback)
+        return PlannedTurn(None, note=f"Left to {fallback}: the decision model's plan did not run.")
     return PlannedTurn(executed, router.model, "", proposal.aliases)
 
 
@@ -1448,22 +1569,83 @@ async def gemini_plan(service: GeminiService, body: ChatRequest) -> RoutedAnalys
     return routed
 
 
+def grounding_sources(
+    question: str,
+    executed: list[ExecutedAnalysis],
+    aliases: dict[str, str],
+    corrections: dict[str, str],
+) -> list[Any]:
+    """Everything a model-written number may legitimately come from."""
+    sources: list[Any] = [question, aliases, corrections]
+    for result in executed:
+        sources += [
+            result.plan.summary_template,
+            result.plan.method_note,
+            result.columns,
+            result.rows,
+            result.arguments,
+            len(result.rows),
+            render_result_summary(
+                result.plan.summary_template, result.columns, result.rows
+            ),
+        ]
+    return sources
+
+
+class NoWriter(Exception):
+    """No language model writes the answer; the verified template does."""
+
+
+async def system_one_turn(planner: SystemOnePlanner, body: ChatRequest) -> PlannedTurn:
+    """The decision model's plan, run. Never None: a clarification or refusal is a plan too."""
+    plan = await planner.plan(body.message, body.history)
+    calls = plan.routed.calls
+    try:
+        executed = [execute_analysis(call) for call in now_as_today(calls, body.message)]
+    except Exception:
+        logger.exception("System One plan did not execute")
+        retry = RoutedToolCall(
+            "clarify_question",
+            {
+                "question": "I could not run that analysis. Could you rephrase it with the pollutant, place and "
+                "period spelled out?",
+                "reason": "the plan did not run",
+                "options": [],
+            },
+        )
+        executed = [execute_analysis(retry)]
+    note = "" if plan.answered else f"Planned by the decision model: {plan.reason}."
+    return PlannedTurn(executed, planner.model, note, plan.aliases)
+
+
 async def run_chat_turn(
     body: ChatRequest,
     settings: Settings,
-    pool: KeyPool,
+    pool: KeyPool | None,
     router: DecisionRouter | None = None,
+    *,
+    local_llm: LocalLLM | None = None,
+    system_one: SystemOnePlanner | None = None,
 ) -> ChatResponse:
     # One service per turn, so its wall-clock budget covers every call the turn
-    # makes rather than each call separately.
-    service = GeminiService(
-        model=settings.gemini_model,
-        pool=pool,
-        turn_budget_seconds=settings.turn_budget_seconds,
-    )
+    # makes rather than each call separately. Decision model only: none.
+    service: Any = None
+    if system_one is not None:
+        pass
+    elif local_llm is not None:
+        service = local_llm.turn(settings.turn_budget_seconds)
+    else:
+        service = GeminiService(
+            model=settings.gemini_model,
+            pool=pool,
+            turn_budget_seconds=settings.turn_budget_seconds,
+        )
     started_at = time.perf_counter()
     try:
-        planned = await decided_turn(router, body)
+        if system_one is not None:
+            planned = await system_one_turn(system_one, body)
+        else:
+            planned = await decided_turn(router, body, settings.fallback_label)
         if planned.executed is None:
             routed = await gemini_plan(service, body)
             planned = PlannedTurn(
@@ -1471,7 +1653,7 @@ async def run_chat_turn(
                     execute_analysis(call)
                     for call in now_as_today(routed.calls, body.message)
                 ],
-                settings.gemini_model,
+                settings.model_label,
                 planned.note,
             )
         executed = planned.executed
@@ -1533,6 +1715,8 @@ async def run_chat_turn(
         ]
         analysis_type = "composition" if len(executed) > 1 else primary.name
         try:
+            if service is None:
+                raise NoWriter
             narrative = await asyncio.wait_for(
                 service.present(
                     question=with_data_names(body.message, planned.aliases),
@@ -1560,9 +1744,34 @@ async def run_chat_turn(
                 if cleaned_point:
                     key_points.append(cleaned_point)
             suggested_questions = capability_suggested_questions(executed)
-            answered_by = settings.gemini_model
-        except Exception:
-            logger.exception("Presentation call failed; using verified template")
+            answered_by = settings.model_label
+            if settings.number_grounding:
+                answer, key_points, removed = ground_narrative(
+                    answer,
+                    key_points,
+                    grounding_sources(
+                        body.message, executed, planned.aliases, city_corrections
+                    ),
+                    " ".join(
+                        render_result_summary(
+                            result.plan.summary_template, result.columns, result.rows
+                        )
+                        for result in executed
+                    ),
+                )
+                if removed:
+                    logger.warning(
+                        "Removed model text with numbers not in the verified "
+                        "result: %s",
+                        removed[:5],
+                    )
+        except Exception as error:
+            if isinstance(error, NoWriter):
+                # Decision model only: the verified template is the answer.
+                suggested_questions_template = capability_suggested_questions(executed)
+            else:
+                logger.exception("Presentation call failed; using verified template")
+                suggested_questions_template = []
             answered_by = ""
             answer = " ".join(
                 render_result_summary(
@@ -1573,7 +1782,7 @@ async def run_chat_turn(
                 for result in executed
             )
             key_points = []
-            suggested_questions = []
+            suggested_questions = suggested_questions_template
 
         correction_points = [
             f'No exact city match for "{original}". Did you mean {suggestion}?'
@@ -1651,8 +1860,11 @@ async def run_chat_turn(
             planner_note=planned.note,
             answered_by=answered_by,
         )
+    except LocalModelUnavailable as exc:
+        logger.warning("Local model unavailable: %s", exc)
+        return busy_response(started_at, str(exc), local=True)
     except PoolExhausted:
-        logger.warning("Gemini key pool exhausted: %s", pool.stats())
+        logger.warning("Gemini key pool exhausted: %s", pool.stats() if pool else {})
         return busy_response(
             started_at,
             "The request waited for an available API key and reached the "

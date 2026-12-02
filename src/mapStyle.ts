@@ -6,21 +6,32 @@ import L from "leaflet";
  * heatmaps colour the same value the same way.
  */
 
-// Esri's light grey canvas: muted streets so the data colours carry the map,
-// with a separate label layer drawn above the data for place and road names.
-const ESRI = "https://server.arcgisonline.com/ArcGIS/rest/services/Canvas";
-const BASE_TILES = `${ESRI}/World_Light_Gray_Base/MapServer/tile/{z}/{y}/{x}`;
-const LABEL_TILES = `${ESRI}/World_Light_Gray_Reference/MapServer/tile/{z}/{y}/{x}`;
-const ATTRIBUTION =
-  'Tiles &copy; Esri &mdash; Esri, HERE, Garmin, &copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap</a> contributors';
-export const BASEMAP_CREDIT = "Basemap: Esri, HERE, Garmin, © OpenStreetMap contributors.";
+// The server decides where tiles come from (/api/session "basemap"): Esri's
+// light grey canvas by default, a self-hosted tile server on premises, or
+// none at all in offline mode, where maps draw on a plain background so the
+// browser never asks a public server for the area a user is looking at.
+export type BasemapConfig = { tiles: string; labels: string; attribution: string } | null;
+
+let basemap: BasemapConfig = null;
+
+export function configureBasemap(config: BasemapConfig | undefined) {
+  basemap = config && config.tiles ? config : null;
+}
+
+/** The credit line for exported images, or "" when there is no basemap. */
+export function basemapCredit() {
+  return basemap?.attribution ?? "";
+}
 
 /**
- * Adds the basemap. With `labelsOnTop`, place names go in a pane above
- * overlays (z 450), so they stay readable over a coloured forecast grid.
+ * Adds the basemap, if one is configured. With `labelsOnTop`, place names go
+ * in a pane above overlays (z 450), so they stay readable over a coloured
+ * forecast grid.
  */
 export function addBasemap(map: L.Map, { labelsOnTop = false } = {}) {
-  L.tileLayer(BASE_TILES, { attribution: ATTRIBUTION, maxZoom: 16, crossOrigin: "anonymous" }).addTo(map);
+  if (!basemap) return;
+  L.tileLayer(basemap.tiles, { attribution: basemap.attribution, maxZoom: 16, crossOrigin: "anonymous" }).addTo(map);
+  if (!basemap.labels) return;
   const options: L.TileLayerOptions = { maxZoom: 16, crossOrigin: "anonymous" };
   if (labelsOnTop) {
     const labels = map.createPane("labels");
@@ -30,7 +41,7 @@ export function addBasemap(map: L.Map, { labelsOnTop = false } = {}) {
   }
   // Leaflet copies undefined options over its defaults, so `pane` is set
   // only when used: `pane: undefined` would detach the layer from any pane.
-  L.tileLayer(LABEL_TILES, options).addTo(map);
+  L.tileLayer(basemap.labels, options).addTo(map);
 }
 
 /** Paints the loaded basemap tiles of a map container onto an export canvas. */

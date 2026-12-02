@@ -77,6 +77,9 @@ class AirQualityDatabase:
         self._lock = threading.Lock()
         self._air_quality_cities: list[str] = []
         self._funding_cities: list[str] = []
+        # Offline mode sets this False so DuckDB never fetches an extension
+        # from its public repository.
+        self.allow_extension_downloads = True
 
     def initialize(self) -> None:
         """Build every table in a new connection, then swap it in.
@@ -99,7 +102,12 @@ class AirQualityDatabase:
             hint = " Run scripts/sync_oaq.py to fetch the OAQ data." if not STATION_DAY_PATH.exists() else ""
             raise RuntimeError(f"Missing data files: {', '.join(missing)}.{hint}")
 
-        connection = duckdb.connect(database=":memory:")
+        connection = duckdb.connect(
+            database=":memory:",
+            config={
+                "autoinstall_known_extensions": self.allow_extension_downloads,
+            },
+        )
         connection.execute("SET threads = 2")
         connection.execute(
             """

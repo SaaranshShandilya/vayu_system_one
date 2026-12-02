@@ -314,6 +314,11 @@ class Slots:
             return day, day
         if self.relative_year is not None:
             raise ValueError("a year relative to today, for a function that takes dates")
+        if self.relative and self.relative.startswith(("next:", "week:")):
+            if family != "forecast":
+                raise ValueError("a future window for measured data")
+            ahead = 6 if self.relative == "week:0" else int(self.relative[5:])
+            return clock.today, clock.today + dt.timedelta(days=ahead)
         if self.relative:
             end = {
                 "station": clock.station_end,
@@ -427,6 +432,11 @@ def _read_time(text: _Text, slots: Slots) -> None:
         r"\b(?:the\s+)?(?:last|past|previous)\s+(?:(\d{1,3})\s+days?|week)\b(?:\s+of\s+data)?"
     ):
         relative.append(f"last:{int(m[1] or 7)}")
+    # Forward windows, which only a forecast can take ("next:N", "week:0").
+    for m in text.take(r"\b(?:the\s+)?(?:next|coming)\s+(?:(\d{1,2})\s+days?|week)\b"):
+        relative.append(f"next:{int(m[1] or 7)}")
+    if text.take(r"\bthis\s+week\b"):
+        relative.append("week:0")
     if text.take(r"\b(?:so\s+far\s+)?this\s+month(?:\s+so\s+far)?\b"):
         relative.append("month:0")
     if text.take(r"\b(?:the\s+)?(?:last|previous)\s+month\b"):

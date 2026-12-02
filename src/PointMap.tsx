@@ -4,7 +4,7 @@ import "leaflet/dist/leaflet.css";
 import type { ResultData } from "./types";
 import { chartAxisTitle } from "./chartMetadata";
 import { composeFigure, downloadPng, slugify } from "./exportImage";
-import { AQI_BANDS, BASEMAP_CREDIT, addBasemap, aqiBand, aqiRanges, drawTiles } from "./mapStyle";
+import { AQI_BANDS, addBasemap, aqiBand, aqiRanges, basemapCredit, drawTiles } from "./mapStyle";
 
 /**
  * Station points on a street basemap, coloured by CPCB AQI category for PM2.5
@@ -247,7 +247,7 @@ export function PointMap({ result }: { result: ResultData }) {
               }
             : { kind: "points", color: "#36589f", title: chartAxisTitle(valueKey) || "Station" },
           source:
-            `Data: CPCB via OAQ (oaq.notf.in) and VayuChat tables. ${BASEMAP_CREDIT} VayuChat · IIT Gandhinagar.`,
+            `Data: CPCB via OAQ (oaq.notf.in) and VayuChat tables. ${basemapCredit()} VayuChat · IIT Gandhinagar.`,
           scale: 2,
         },
       );

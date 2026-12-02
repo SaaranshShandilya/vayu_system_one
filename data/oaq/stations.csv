@@ -39,6 +39,7 @@ site_100429,Uttar Pradesh,Greater Noida,"Shiv Nadar University, Greater Noida-UP
 site_100430,Rajasthan,Kotputli,"Govt ITI, Kotputli-RSPCB",,27.701529,76.20681
 site_100431,Uttar Pradesh,Meerut,"Sector-4C Shatabdi Nagar, Meerut-UPPCB",,28.917088,77.664015
 site_100432,Bihar,Gopalganj,"Samrat Ashok Nagar, Gopalganj-BSPCB",,26.4690863,84.4480745
+site_100433,Rajasthan,Jaipur,"Gandhi Nagar, Jaipur-RSPCB",,26.883708,75.802868
 site_100434,Uttar Pradesh,Greater Noida,"Ghodi Bachheda, Greater Noida-UPPCB",,28.472822,77.588066
 site_100435,Rajasthan,Deeg,"Shyopura, Deeg-RSPCB",,27.46701,77.30081
 site_100436,Uttar Pradesh,Greater Noida,"Gaur Yamuna City, Greater Noida-UPPCB",,28.303897,77.562774
@@ -47,11 +48,13 @@ site_100438,Uttar Pradesh,Ghaziabad,"Dasna Dehat, Ghaziabad-UPPCB",,28.684514,77
 site_100439,Maharashtra,Vasai,"Mulgaon, Vasai-MPCB",,19.348465,72.811098
 site_100440,Maharashtra,Kalyan,"Tilak Nagar, Kalyan-MPCB",,19.247433,73.120761
 site_100441,Andhra Pradesh,Visakhapatnam,"Kailasapuram, Visakhapatnam-Port Authority",,17.744546,83.300458
+site_100442,Rajasthan,Neemrana,"Behror Mobile Van, Neemrana - RSPCB",,27.980991,76.398084
 site_100443,Andhra Pradesh,Visakhapatnam,"Pandurangapuram, Visakhapatnam-APPCB",,17.717901,83.317924
 site_100444,Bihar,Ramgarh,"Jandaha Magrahi, Ramgarh-BSPCB",,25.3279034,83.6062017
 site_100445,Uttar Pradesh,Greater Noida,"Rauni, Greater Noida-UPPCB",,28.415872,77.616979
 site_100446,Andhra Pradesh,Visakhapatnam,"Malkapuram, Visakhapatnam-Port Authority",,17.696098,83.27331
 site_100447,Uttar Pradesh,Greater Noida,"Gautam Buddha University, Greater Noida-UPPCB",,28.4165,77.52034
+site_100448,Uttar Pradesh,Noida,"Sector-143, Noida-UPPCB",,28.505678,77.426785
 site_103,Delhi,Delhi,"CRRI Mathura Road, Delhi - IITM",,28.5512005,77.2735737
 site_104,Delhi,Delhi,"Burari Crossing, Delhi - IITM",,28.7256504,77.2011573
 site_105,Delhi,Delhi,"North Campus, DU, Delhi - IITM",,28.689924,77.214261
@@ -154,6 +157,7 @@ site_258,Andhra Pradesh,Tirumala,"Toll Gate, Tirumala - APPCB",,13.67,79.35
 site_260,Andhra Pradesh,Visakhapatnam,"GVM Corporation, Visakhapatnam - APPCB",,17.72,83.3
 site_261,Maharashtra,Navi Mumbai,"Airoli, Navi Mumbai - MPCB",,19.1494,72.9986
 site_262,Telangana,Hyderabad,"Central University, Hyderabad - TSPCB",,17.460103,78.334361
+site_263,Haryana,Faridabad,"Sector- 16A, Faridabad - HSPCB",,28.4088421,77.3099081
 site_271,Maharashtra,Chandrapur,"Chauhan Colony, Chandrapur - MPCB",,19.9629,79.298714
 site_272,Uttar Pradesh,Lucknow,"Kendriya Vidyalaya, Lucknow - CPCB",,26.906111,80.948222
 site_273,Uttar Pradesh,Varanasi,"Ardhali Bazar, Varanasi - UPPCB",,25.3505986,82.9083074

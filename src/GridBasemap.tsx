@@ -14,7 +14,7 @@ import {
 import { STANDARD_MARKERS } from "./GridHeatmap";
 import {
   AQI_BANDS,
-  BASEMAP_CREDIT,
+  basemapCredit,
   PALETTES,
   addBasemap,
   aqiBand,
@@ -267,10 +267,10 @@ export function GridBasemap({ grid, title }: { grid: GridPayload; title: string 
       legend: exportLegend,
       source: isFire
         ? `Source: ${grid.source_label}. Satellite fire detections, not fires or burned area. ` +
-          `We acknowledge the use of data from NASA's FIRMS, part of NASA's ESDIS. ${BASEMAP_CREDIT} ` +
+          `We acknowledge the use of data from NASA's FIRMS, part of NASA's ESDIS. ${basemapCredit()} ` +
           "VayuChat · IIT Gandhinagar."
         : `Source: ${grid.source_label}. Contains modified Copernicus Atmosphere Monitoring Service ` +
-          `information (CC-BY-4.0). Model forecast, not observation. ${BASEMAP_CREDIT} VayuChat · IIT Gandhinagar.`,
+          `information (CC-BY-4.0). Model forecast, not observation. ${basemapCredit()} VayuChat · IIT Gandhinagar.`,
     };
   }
 

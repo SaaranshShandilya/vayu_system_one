@@ -22,7 +22,7 @@ ENV HOME=/home/user \
 USER user
 WORKDIR /home/user/app
 
-COPY --chown=user requirements.txt ./
+COPY --chown=user requirements.txt requirements-offline.txt ./
 RUN pip install --user --no-cache-dir --upgrade pip && \
     pip install --user --no-cache-dir -r requirements.txt
 

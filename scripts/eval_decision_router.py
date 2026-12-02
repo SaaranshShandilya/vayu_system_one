@@ -9,6 +9,10 @@ saved, and --replay re-scores them with other thresholds without any request:
 
     python scripts/eval_decision_router.py --requests 40
     python scripts/eval_decision_router.py --replay outputs/evals/decisions/answers.json --min-confidence 0.8
+
+On premises, score a local Decider (llama.cpp) on every turn:
+
+    python scripts/eval_decision_router.py --base-url http://127.0.0.1:8080 --all
 """
 
 from __future__ import annotations
@@ -124,19 +128,30 @@ async def run(args: argparse.Namespace) -> None:
     settings = get_settings()
     prepare_places()
     saved = json.loads(args.replay.read_text(encoding="utf-8")) if args.replay else None
+    local = bool(args.base_url)
     router = RecordingRouter(
-        settings.open_router_key or ("replay" if saved else ""),
-        settings.decision_router_model,
+        settings.decision_router_api_key if local else settings.open_router_key or ("replay" if saved else ""),
+        args.model
+        or (
+            ("d1.2" if "api.liquid.ai" in args.base_url else "pplx-decider-flash-v1.3")
+            if local
+            else settings.decision_router_model
+        ),
         min_confidence=args.min_confidence,
         guard_threshold=args.guard_threshold,
-        rpd=args.requests,
+        # A local Decider has no quota to ration.
+        rpm=0 if local else 18,
+        rpd=0 if local else args.requests,
         timeout_seconds=args.timeout,
         clock=lambda: EVAL_CLOCK,
         replay=saved and saved["answers"],
+        base_url=args.base_url,
     )
     turns = all_turns()
     if saved:
         chosen = [t for t in turns if t["key"] in saved["turns"]]
+    elif args.all:
+        chosen = turns
     elif args.only:
         chosen = [t for t in turns if t["key"] in args.only][: args.requests]
     else:
@@ -165,13 +180,15 @@ async def run(args: argparse.Namespace) -> None:
                     canonical(turn["calls"]), proposal.routed, turn["outcome"]
                 )
         report.append((item, right, reason, problems, proposal.confidence))
-        if saved is None and router.last is not None:
+        if saved is None and router.last is not None and not local:
             await asyncio.sleep(max(0.0, args.pace - (time.perf_counter() - started)))
     await router.aclose()
 
     planned = [row for row in report if row[1] is not None]
     print(f"model {router.model} · {len(report)} turns · planned {len(planned)} · right {sum(r[1] for r in planned)}")
     print("deferred:", dict(Counter(row[2].split(" '")[0][:60] for row in report if row[1] is None)))
+    if router.spent_usd:
+        print(f"spent: US${router.spent_usd:.4f} as reported by the server")
     if times:
         times.sort()
         print(f"request ms: median {statistics.median(times):.0f}, max {times[-1]:.0f}, n {len(times)}")
@@ -201,6 +218,14 @@ def main() -> None:
     parser.add_argument("--replay", type=Path)
     parser.add_argument("--output", type=Path, default=DEFAULT_OUTPUT)
     parser.add_argument("--verbose", action="store_true")
+    parser.add_argument(
+        "--base-url",
+        default="",
+        help="a Decider served inside the deployment, e.g. http://127.0.0.1:8080 (llama.cpp); "
+        "no quota, so use --all to score every turn",
+    )
+    parser.add_argument("--model", default="", help="model name for --base-url")
+    parser.add_argument("--all", action="store_true", help="every turn, not a sample")
     asyncio.run(run(parser.parse_args()))
 
 

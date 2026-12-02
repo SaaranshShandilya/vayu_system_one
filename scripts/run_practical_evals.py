@@ -19,8 +19,10 @@ from backend.analysis_tools import TOOL_BY_NAME, build_analysis
 from backend.app import routing_alignment_issue
 from backend.config import parse_api_keys
 from backend.database import AirQualityDatabase, database as app_database
+from backend.decision_router import DecisionRouter
 from backend.gemini_service import GeminiService, RoutedAnalysis
 from backend.keypool import KeyPool
+from backend.local_llm import LocalLLM
 from backend.models import ChatMessage
 from evals.practical_cases import PRACTICAL_CASES
 
@@ -177,19 +179,24 @@ async def evaluate_case(
     *,
     case: dict[str, Any],
     repetition: int,
-    pool: KeyPool,
+    pool: KeyPool | None,
     model: str,
     database: AirQualityDatabase,
     semaphore: asyncio.Semaphore,
+    local_llm: LocalLLM | None = None,
+    router: DecisionRouter | None = None,
 ) -> dict[str, Any]:
     async with semaphore:
         # One service per case, so the turn budget covers this conversation
         # rather than the whole batch.
-        service = GeminiService(
-            model=model,
-            pool=pool,
-            turn_budget_seconds=60.0 * len(case["turns"]),
-        )
+        if local_llm is not None:
+            service = local_llm.turn(120.0 * len(case["turns"]))
+        else:
+            service = GeminiService(
+                model=model,
+                pool=pool,
+                turn_budget_seconds=60.0 * len(case["turns"]),
+            )
         history: list[ChatMessage] = []
         turn_reports: list[dict[str, Any]] = []
         case_passed = True
@@ -201,16 +208,29 @@ async def evaluate_case(
             problems: list[str] = []
             execution_notes: list[str] = []
             routed: RoutedAnalysis | None = None
+            planned_by = "language model"
             try:
-                routed = await asyncio.wait_for(
-                    service.route(question, history),
-                    timeout=service.call_timeout(25),
-                )
-                alignment_problem = routing_alignment_issue(
-                    question,
-                    routed.calls,
-                    history,
-                )
+                # As in the app: the decision model first; a plan it is not
+                # confident in, or that fails the plan check, goes to the
+                # language model.
+                if router is not None:
+                    proposal = await router.propose(question, history)
+                    if proposal.routed is not None and not routing_alignment_issue(
+                        question, proposal.routed.calls, history
+                    ):
+                        routed = proposal.routed
+                        planned_by = "decision model"
+                alignment_problem = ""
+                if routed is None:
+                    routed = await asyncio.wait_for(
+                        service.route(question, history),
+                        timeout=service.call_timeout(25),
+                    )
+                    alignment_problem = routing_alignment_issue(
+                        question,
+                        routed.calls,
+                        history,
+                    )
                 for _ in range(2):
                     if not alignment_problem:
                         break
@@ -287,6 +307,7 @@ async def evaluate_case(
                     "expected_calls": expected_turn["calls"],
                     "actual_calls": actual_calls,
                     "repaired": repaired,
+                    "planned_by": planned_by,
                     "elapsed_ms": elapsed_ms,
                     "passed": passed,
                     "problems": problems,
@@ -320,6 +341,15 @@ def markdown_report(report: dict[str, Any]) -> str:
         f"{report['case_runs']}",
         f"- Median planner time: {report['median_latency_ms']:.0f} ms",
         f"- Repairs invoked: {report['repair_count']}",
+        *[
+            f"- Planned by the {name}: {values['passed']} / {values['total']} right"
+            for name, values in sorted(report.get("by_planner", {}).items())
+        ],
+        *(
+            [f"- Decision model spend: US${report['decision_spent_usd']:.4f}"]
+            if report.get("decision_spent_usd")
+            else []
+        ),
         "",
         "## Accuracy by category",
         "",
@@ -363,12 +393,26 @@ def markdown_report(report: dict[str, Any]) -> str:
 
 
 async def run_live(args: argparse.Namespace, cases: list[dict[str, Any]]) -> dict[str, Any]:
-    api_key = (
-        os.getenv("GEMINI_API_KEYS", "").strip()
-        or os.getenv("GEMINI_API_KEY", "").strip()
-    )
-    if not api_key:
-        raise RuntimeError("GEMINI_API_KEYS is required for --live")
+    local_llm = None
+    if args.provider == "local":
+        if not (args.base_url and args.model):
+            raise RuntimeError("--provider local needs --base-url and --model")
+        local_llm = LocalLLM(
+            base_url=args.base_url,
+            model=args.model,
+            api_key=os.getenv("LOCAL_LLM_API_KEY", ""),
+            routing=args.routing,
+            timeout_seconds=float(os.getenv("LOCAL_LLM_TIMEOUT_SECONDS", "120")),
+            extra_body=json.loads(os.getenv("LOCAL_LLM_EXTRA_BODY") or "{}"),
+        )
+        api_key = ""
+    else:
+        api_key = (
+            os.getenv("GEMINI_API_KEYS", "").strip()
+            or os.getenv("GEMINI_API_KEY", "").strip()
+        )
+        if not api_key:
+            raise RuntimeError("GEMINI_API_KEYS is required for --live")
 
     database = AirQualityDatabase()
     database.initialize()
@@ -379,7 +423,22 @@ async def run_live(args: argparse.Namespace, cases: list[dict[str, Any]]) -> dic
             "Expected corpus is invalid:\n- " + "\n- ".join(corpus_problems)
         )
 
-    pool = KeyPool(parse_api_keys(api_key))
+    pool = KeyPool(parse_api_keys(api_key)) if api_key else None
+    router = (
+        DecisionRouter(
+            os.getenv("DECISION_ROUTER_API_KEY")
+            or os.getenv("LIQUID_API_KEY")
+            or os.getenv("LIQUID_FM_KEY", ""),
+            args.decision_model,
+            base_url=args.decision_url,
+            rpm=0,
+            rpd=0,
+            min_confidence=float(os.getenv("DECISION_ROUTER_MIN_CONFIDENCE", "0.7")),
+            timeout_seconds=float(os.getenv("DECISION_ROUTER_TIMEOUT_SECONDS", "30")),
+        )
+        if args.decision_url
+        else None
+    )
     semaphore = asyncio.Semaphore(args.concurrency)
     tasks = [
         evaluate_case(
@@ -389,11 +448,19 @@ async def run_live(args: argparse.Namespace, cases: list[dict[str, Any]]) -> dic
             model=args.model,
             database=database,
             semaphore=semaphore,
+            local_llm=local_llm,
+            router=router,
         )
         for repetition in range(1, args.repetitions + 1)
         for case in cases
     ]
-    results = await asyncio.gather(*tasks)
+    try:
+        results = await asyncio.gather(*tasks)
+    finally:
+        if local_llm is not None:
+            await local_llm.aclose()
+        if router is not None:
+            await router.aclose()
 
     turns = [turn for result in results for turn in result["turns"]]
     latencies = [turn["elapsed_ms"] for turn in turns]
@@ -404,8 +471,22 @@ async def run_live(args: argparse.Namespace, cases: list[dict[str, Any]]) -> dic
             counter["total"] += 1
             counter["passed"] += int(evaluated_turn["passed"])
 
+    by_planner: dict[str, Counter] = {}
+    for evaluated_turn in turns:
+        counter = by_planner.setdefault(evaluated_turn.get("planned_by", "language model"), Counter())
+        counter["total"] += 1
+        counter["passed"] += int(evaluated_turn["passed"])
+    model = (
+        f"{args.model} (on-premises, {args.routing})"
+        if local_llm is not None
+        else args.model
+    )
+    if router is not None:
+        model = f"{args.decision_model} (decision model) + {model}"
     return {
-        "model": args.model,
+        "model": model,
+        "by_planner": {name: dict(values) for name, values in by_planner.items()},
+        "decision_spent_usd": round(router.spent_usd, 6) if router is not None else 0.0,
         "case_count": len(cases),
         "repetitions": args.repetitions,
         "case_runs": len(results),
@@ -431,8 +512,35 @@ def parse_args() -> argparse.Namespace:
     )
     parser.add_argument("--live", action="store_true")
     parser.add_argument(
+        "--provider",
+        choices=["gemini", "local"],
+        default=os.getenv("LLM_PROVIDER", "gemini"),
+        help="local: an OpenAI-compatible server such as vLLM, llama.cpp or Ollama",
+    )
+    parser.add_argument(
         "--model",
-        default=os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite"),
+        default=None,
+        help="Gemini model, or the served model name with --provider local",
+    )
+    parser.add_argument(
+        "--base-url",
+        default=os.getenv("LOCAL_LLM_BASE_URL", ""),
+        help="e.g. http://127.0.0.1:8000/v1 (vLLM) or http://127.0.0.1:11434/v1 (Ollama)",
+    )
+    parser.add_argument(
+        "--routing",
+        choices=["two_stage", "single"],
+        default=os.getenv("LOCAL_LLM_ROUTING", "two_stage"),
+    )
+    parser.add_argument(
+        "--decision-url",
+        default=os.getenv("DECISION_ROUTER_URL", ""),
+        help="a local Decider (llama.cpp /v1/systemone), e.g. http://127.0.0.1:8080: "
+        "the full pipeline, decision model first",
+    )
+    parser.add_argument(
+        "--decision-model",
+        default=os.getenv("DECISION_ROUTER_MODEL", "pplx-decider-flash-v1.3"),
     )
     parser.add_argument("--repetitions", type=int, default=1)
     parser.add_argument("--concurrency", type=int, default=6)
@@ -443,7 +551,14 @@ def parse_args() -> argparse.Namespace:
         type=Path,
         default=Path("outputs/evals/practical"),
     )
-    return parser.parse_args()
+    args = parser.parse_args()
+    if args.model is None:
+        args.model = (
+            os.getenv("LOCAL_LLM_MODEL", "")
+            if args.provider == "local"
+            else os.getenv("GEMINI_MODEL", "gemini-3.5-flash-lite")
+        )
+    return args
 
 
 def main() -> None:

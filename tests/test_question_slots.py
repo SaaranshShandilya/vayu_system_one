@@ -94,10 +94,8 @@ def test_windows_follow_the_dataset(tool, question, start, end):
         "PM2.5 in Delhi since 1990",
         "PM2.5 in Delhi before and after Diwali 2023",
         "PM2.5 in Delhi last year and this year",
-        "PM2.5 in Delhi this week",
         "PM2.5 in Delhi over the last 3 months",
         "PM2.5 in Delhi recently",
-        "PM2.5 forecast for Delhi for the next 2 days",
         "PM2.5 in Delhi on 5 November",
         "PM2.5 in Delhi yesterday and today",
         "PM2.5 in Delhi on 5 May 2024 and on 9 June 2024",
@@ -112,6 +110,22 @@ def test_windows_follow_the_dataset(tool, question, start, end):
 )
 def test_wording_it_cannot_place_is_reported(question):
     assert slots(question).unresolved
+
+
+@pytest.mark.parametrize(
+    ("question", "days_ahead"),
+    [
+        ("PM2.5 forecast for Delhi for the next 2 days", 2),
+        ("What will PM2.5 be in Lucknow each day this week?", 6),
+        ("PM2.5 forecast for Delhi over the coming week", 7),
+    ],
+)
+def test_forward_windows_are_for_forecasts_only(question, days_ahead):
+    read = slots(question)
+    assert not read.unresolved
+    assert read.window("forecast", CLOCK) == (CLOCK.today, CLOCK.today + dt.timedelta(days=days_ahead))
+    with pytest.raises(ValueError):
+        read.window("station", CLOCK)
 
 
 @pytest.mark.parametrize(
